@@ -628,21 +628,22 @@ with st.sidebar:
     st.markdown(f"- 🏷️ Ruolo: **{ruolo}**")
     if is_admin:
         st.markdown(f"- 📍 Sede: **{sede_utente}**")
+        st.divider()
+
+        if st.button("🔄 Aggiorna dati da Google Sheet", use_container_width=True):
+            load_all_sheets.clear()
+            st.rerun()
+
+        excel_bytes = export_excel_bytes(sheets)
+        st.download_button(
+            label="📥 Scarica Backup Excel (.xlsx)",
+            data=excel_bytes,
+            file_name=f"aree_sosta_trentino_est_{date.today().isoformat()}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
+
     st.divider()
-
-    if st.button("🔄 Aggiorna dati da Google Sheet", use_container_width=True):
-        load_all_sheets.clear()
-        st.rerun()
-
-    excel_bytes = export_excel_bytes(sheets)
-    st.download_button(
-        label="📥 Scarica Backup Excel (.xlsx)",
-        data=excel_bytes,
-        file_name=f"aree_sosta_trentino_est_{date.today().isoformat()}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        use_container_width=True,
-    )
-
     if st.button("🚪 Esci (Logout)", use_container_width=True):
         st.session_state.authenticated = False
         st.session_state.user_info = {}
