@@ -688,7 +688,6 @@ with tab_report:
         st.session_state.flash_success_msg = ""
 
     reset_id = st.session_state.form_reset_counter
-    oggi = date.today()
 
     if is_admin:
         col_sx, col_dx = st.columns([1.2, 1])
@@ -700,16 +699,12 @@ with tab_report:
 
     with col_sx:
         st.subheader("📅 1. Data e Dettagli Giornata")
-        st.caption(
-            f"📅 È possibile inserire report solo per la data odierna ({oggi.strftime('%d/%m/%Y')}) o per date passate."
-        )
         if is_admin:
             c1, c2 = st.columns(2)
             with c1:
                 data_report = st.date_input(
                     "🗓️ Data intervento",
-                    value=oggi,
-                    max_value=oggi,
+                    value=date.today(),
                     key=f"data_report_{reset_id}",
                 )
             with c2:
@@ -726,8 +721,7 @@ with tab_report:
         else:
             data_report = st.date_input(
                 "🗓️ Data intervento",
-                value=oggi,
-                max_value=oggi,
+                value=date.today(),
                 key=f"data_report_{reset_id}",
             )
             sede_partenza = sede_utente
@@ -807,13 +801,7 @@ with tab_report:
         if st.button(
             "💾 Invia Report Giornaliero", type="primary", use_container_width=True
         ):
-            oggi_check = date.today()
-            if data_report > oggi_check:
-                st.error(
-                    f"🚫 Inserimento bloccato: la data selezionata ({data_report.strftime('%d/%m/%Y')}) è nel futuro. "
-                    f"Puoi inviare report solo per oggi ({oggi_check.strftime('%d/%m/%Y')}) o per giornate passate."
-                )
-            elif not aree_selezionate_dati:
+            if not aree_selezionate_dati:
                 st.warning(
                     "⚠️ Seleziona almeno un'area di sosta prima di inviare il report."
                 )
@@ -875,12 +863,9 @@ with tab_report:
 
                     st.session_state.form_reset_counter += 1
                     st.session_state.flash_success_msg = (
-                        f"✅ **CONFERMA SALVATAGGIO:** I dati sono stati salvati correttamente nel foglio Google "
-                        f"(tab **`{REPORT_SHEET_NAME}`**).\n\n"
-                        f"- **ID Report:** `{id_report}`\n"
-                        f"- **Data intervento:** `{data_report.strftime('%d/%m/%Y')}`\n"
-                        f"- **Aree salvate:** `{len(nuove_righe)}`\n"
-                        f"- **Salvato il:** `{timestamp_now}`"
+                        f"✅ Inserimento completato nel tab '{REPORT_SHEET_NAME}'! "
+                        f"Salvate {len(nuove_righe)} aree per il giorno "
+                        f"{data_report.strftime('%d/%m/%Y')}."
                     )
                     st.rerun()
 
@@ -1019,18 +1004,14 @@ with tab_storico:
 
             df_filtrato = df_view.copy()
             if filtro_giornata != "Tutte le giornate":
-                df_filtrato = df_filtrato[
-                    df_filtrato["Data_str"] == filtro_giornata
-                ]
+                df_filtrato = df_filtrato[df_filtrato["Data_str"] == filtro_giornata]
             if filtro_comune != "Tutti i Comuni":
                 df_filtrato = df_filtrato[df_filtrato["Comune"] == filtro_comune]
 
             if is_admin:
                 df_uniche = df_filtrato.drop_duplicates(subset=["ID_Report"])
                 km_somma = (
-                    pd.to_numeric(
-                        df_uniche["Km_Giornalieri_Totali"], errors="coerce"
-                    )
+                    pd.to_numeric(df_uniche["Km_Giornalieri_Totali"], errors="coerce")
                     .fillna(0)
                     .sum()
                 )
@@ -1055,3 +1036,42 @@ with tab_storico:
                     "Nome_Area",
                     "Lavorazioni_Formattate",
                     "Note",
+                    "Km_Giornalieri_Totali",
+                ]
+                if c in df_filtrato.columns
+            ]
+            st.dataframe(
+                df_filtrato[colonne_mostra],
+                use_container_width=True,
+                hide_index=True,
+            )
+
+# ---------------------------------------------------------------------------
+# TAB 3: GESTIONE SEDI & COORDINATE (SOLO ADMIN)
+# ---------------------------------------------------------------------------
+if is_admin and tab_admin is not None:
+    with tab_admin:
+        st.subheader("🏢 Configurazione Sedi Utenti (`utenti`)")
+        edited_utenti = st.data_editor(
+            df_utenti,
+            use_container_width=True,
+            num_rows="dynamic",
+            key="editor_utenti",
+        )
+        if st.button("💾 Salva modifiche tab Utenti su Google Sheet"):
+            overwrite_worksheet_df(sheet_utenti_name, edited_utenti)
+            st.success("✅ Tab Utenti aggiornato su Google Sheet.")
+            st.rerun()
+
+        st.divider()
+        st.subheader(f"📍 Coordinate Aree di Sosta (`{zona_selezionata}`)")
+        edited_aree = st.data_editor(
+            sheets[zona_selezionata],
+            use_container_width=True,
+            num_rows="dynamic",
+            key="editor_aree",
+        )
+        if st.button(f"💾 Salva modifiche `{zona_selezionata}` su Google Sheet"):
+            overwrite_worksheet_df(zona_selezionata, edited_aree)
+            st.success(f"✅ Tab `{zona_selezionata}` aggiornato su Google Sheet.")
+            st.rerun()
