@@ -299,6 +299,25 @@ def generate_next_report_id(df_rep: pd.DataFrame, data_report: date) -> str:
     return f"{prefix}{max_num + 1:03d}"
 
 
+def find_existing_reports_for_date_and_team(
+    df_rep: pd.DataFrame, data_report: date, squadra_target: str
+) -> pd.DataFrame:
+    if df_rep is None or df_rep.empty:
+        return pd.DataFrame()
+    if "Data" not in df_rep.columns or "Squadra" not in df_rep.columns:
+        return pd.DataFrame()
+
+    target_date_str = data_report.isoformat()
+    target_sq = str(squadra_target).strip().upper()
+    if not target_sq:
+        return pd.DataFrame()
+
+    date_series = df_rep["Data"].fillna("").astype(str).str.slice(0, 10)
+    sq_series = df_rep["Squadra"].fillna("").astype(str).str.strip().str.upper()
+    mask = (date_series == target_date_str) & (sq_series == target_sq)
+    return df_rep[mask].copy()
+
+
 def load_geocache() -> dict:
     if os.path.exists(GEO_CACHE_FILE):
         try:
@@ -501,6 +520,8 @@ if "form_reset_counter" not in st.session_state:
     st.session_state.form_reset_counter = 0
 if "flash_success_msg" not in st.session_state:
     st.session_state.flash_success_msg = ""
+if "confirm_duplicate_key" not in st.session_state:
+    st.session_state.confirm_duplicate_key = None
 
 try:
     sheets = load_all_sheets()
@@ -550,7 +571,8 @@ if not st.session_state.authenticated:
     with col1:
         with st.form("login_form"):
             username = st.selectbox(
-                "👤 Seleziona Utente", options=df_utenti[col_u_nome].dropna().tolist()
+                "👤 Seleziona Utente",
+                options=df_utenti[col_u_nome].dropna().tolist(),
             )
             pin_inserito = st.text_input(
                 "🔢 PIN",
@@ -569,6 +591,7 @@ if not st.session_state.authenticated:
                         st.session_state.authenticated = True
                         st.session_state.user_info = user_row.to_dict()
                         st.session_state.flash_success_msg = ""
+                        st.session_state.confirm_duplicate_key = None
                         st.rerun()
                     else:
                         st.error("❌ PIN non valido. Riprova.")
@@ -624,6 +647,7 @@ with st.sidebar:
         st.session_state.authenticated = False
         st.session_state.user_info = {}
         st.session_state.flash_success_msg = ""
+        st.session_state.confirm_duplicate_key = None
         st.rerun()
 
 st.title("📋🌲 Report Giornaliero Manutenzione Aree di Sosta")
@@ -688,6 +712,7 @@ with tab_report:
         st.session_state.flash_success_msg = ""
 
     reset_id = st.session_state.form_reset_counter
+    oggi = date.today()
 
     if is_admin:
         col_sx, col_dx = st.columns([1.2, 1])
@@ -699,12 +724,16 @@ with tab_report:
 
     with col_sx:
         st.subheader("📅 1. Data e Dettagli Giornata")
+        st.caption(
+            f"📅 È possibile inserire report solo per la data odierna ({oggi.strftime('%d/%m/%Y')}) o per date passate."
+        )
         if is_admin:
             c1, c2 = st.columns(2)
             with c1:
                 data_report = st.date_input(
                     "🗓️ Data intervento",
-                    value=date.today(),
+                    value=oggi,
+                    max_value=oggi,
                     key=f"data_report_{reset_id}",
                 )
             with c2:
@@ -721,11 +750,46 @@ with tab_report:
         else:
             data_report = st.date_input(
                 "🗓️ Data intervento",
-                value=date.today(),
+                value=oggi,
+                max_value=oggi,
                 key=f"data_report_{reset_id}",
             )
             sede_partenza = sede_utente
             rientro_sede = True
+
+        # Squadra effettiva di riferimento per la rendicontazione
+        if is_admin:
+            zona_upper = str(zona_selezionata).upper()
+            if zona_upper.endswith("C1"):
+                squadra_riferimento = "C1"
+            elif zona_upper.endswith("C2"):
+                squadra_riferimento = "C2"
+            elif zona_upper.endswith("C3"):
+                squadra_riferimento = "C3"
+            else:
+                squadra_riferimento = squadra
+        else:
+            squadra_riferimento = squadra
+
+        df_rep_corrente = sheets.get(REPORT_SHEET_NAME, pd.DataFrame())
+        duplicati_esistenti = find_existing_reports_for_date_and_team(
+            df_rep_corrente, data_report, squadra_riferimento
+        )
+        chiave_duplicato_attuale = f"{data_report.isoformat()}_{squadra_riferimento}"
+
+        if not duplicati_esistenti.empty:
+            id_esistenti = (
+                duplicati_esistenti["ID_Report"].dropna().astype(str).unique().tolist()
+                if "ID_Report" in duplicati_esistenti.columns
+                else []
+            )
+            st.warning(
+                f"⚠️ **Attenzione:** risulta già presente un report per la squadra **`{squadra_riferimento}`** "
+                f"in data **`{data_report.strftime('%d/%m/%Y')}`** "
+                f"({len(duplicati_esistenti)} righe"
+                + (f", ID: `{', '.join(id_esistenti)}`" if id_esistenti else "")
+                + ")."
+            )
 
         st.divider()
         st.subheader("🏡 2. Seleziona Aree per Comune e Inserisci Lavorazioni")
@@ -798,12 +862,37 @@ with tab_report:
                         )
 
         st.divider()
+
+        ha_gia_confermato_duplicato = (
+            st.session_state.confirm_duplicate_key == chiave_duplicato_attuale
+        )
+        if not duplicati_esistenti.empty and not ha_gia_confermato_duplicato:
+            conferma_duplicato = st.checkbox(
+                f"Confermo di voler aggiungere comunque un ulteriore report per **{squadra_riferimento}** del **{data_report.strftime('%d/%m/%Y')}**",
+                key=f"conf_dup_{reset_id}_{chiave_duplicato_attuale}",
+            )
+            if conferma_duplicato:
+                st.session_state.confirm_duplicate_key = chiave_duplicato_attuale
+                ha_gia_confermato_duplicato = True
+
         if st.button(
             "💾 Invia Report Giornaliero", type="primary", use_container_width=True
         ):
-            if not aree_selezionate_dati:
+            oggi_check = date.today()
+            if data_report > oggi_check:
+                st.error(
+                    f"🚫 Inserimento bloccato: la data selezionata ({data_report.strftime('%d/%m/%Y')}) è nel futuro. "
+                    f"Puoi inviare report solo per oggi ({oggi_check.strftime('%d/%m/%Y')}) o per giornate passate."
+                )
+            elif not aree_selezionate_dati:
                 st.warning(
                     "⚠️ Seleziona almeno un'area di sosta prima di inviare il report."
+                )
+            elif not duplicati_esistenti.empty and not ha_gia_confermato_duplicato:
+                st.error(
+                    f"🛑 Invio bloccato: esiste già un report per la squadra **{squadra_riferimento}** "
+                    f"in data **{data_report.strftime('%d/%m/%Y')}**. "
+                    "Seleziona la casella di conferma qui sopra se vuoi procedere comunque."
                 )
             else:
                 aree_senza_lav = [
@@ -845,7 +934,7 @@ with tab_report:
                                     "ID_Report": id_report,
                                     "Data": data_report.isoformat(),
                                     "Utente": utente_nome,
-                                    "Squadra": squadra,
+                                    "Squadra": squadra_riferimento,
                                     "Sede_Partenza": sede_partenza,
                                     "ID_Area": r_a[col_a_id],
                                     "Comune": r_a[col_a_com],
@@ -862,10 +951,15 @@ with tab_report:
                         append_report_rows_to_sheet(nuove_righe)
 
                     st.session_state.form_reset_counter += 1
+                    st.session_state.confirm_duplicate_key = None
                     st.session_state.flash_success_msg = (
-                        f"✅ Inserimento completato nel tab '{REPORT_SHEET_NAME}'! "
-                        f"Salvate {len(nuove_righe)} aree per il giorno "
-                        f"{data_report.strftime('%d/%m/%Y')}."
+                        f"✅ **CONFERMA SALVATAGGIO:** I dati sono stati salvati correttamente nel foglio Google "
+                        f"(tab **`{REPORT_SHEET_NAME}`**).\n\n"
+                        f"- **ID Report:** `{id_report}`\n"
+                        f"- **Squadra:** `{squadra_riferimento}`\n"
+                        f"- **Data intervento:** `{data_report.strftime('%d/%m/%Y')}`\n"
+                        f"- **Aree salvate:** `{len(nuove_righe)}`\n"
+                        f"- **Salvato il:** `{timestamp_now}`"
                     )
                     st.rerun()
 
@@ -1004,14 +1098,18 @@ with tab_storico:
 
             df_filtrato = df_view.copy()
             if filtro_giornata != "Tutte le giornate":
-                df_filtrato = df_filtrato[df_filtrato["Data_str"] == filtro_giornata]
+                df_filtrato = df_filtrato[
+                    df_filtrato["Data_str"] == filtro_giornata
+                ]
             if filtro_comune != "Tutti i Comuni":
                 df_filtrato = df_filtrato[df_filtrato["Comune"] == filtro_comune]
 
             if is_admin:
                 df_uniche = df_filtrato.drop_duplicates(subset=["ID_Report"])
                 km_somma = (
-                    pd.to_numeric(df_uniche["Km_Giornalieri_Totali"], errors="coerce")
+                    pd.to_numeric(
+                        df_uniche["Km_Giornalieri_Totali"], errors="coerce"
+                    )
                     .fillna(0)
                     .sum()
                 )
