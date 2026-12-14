@@ -262,15 +262,4 @@ def normalize_pin_value(val) -> str:
 def verify_pin(plain_pin: str, stored_pin: str) -> bool:
     plain_norm = normalize_pin_value(plain_pin)
     stored_norm = normalize_pin_value(stored_pin)
-    if not plain_norm or not stored_norm:
-        return False
-    if "$" in stored_norm:
-        salt, digest = stored_norm.split("$", 1)
-        check_1 = hashlib.sha256((salt + plain_norm).encode("utf-8")).hexdigest()
-        check_2 = hashlib.sha256((plain_norm + salt).encode("utf-8")).hexdigest()
-        return digest in (check_1, check_2)
-    simple_sha = hashlib.sha256(plain_norm.encode("utf-8")).hexdigest()
-    return plain_norm == stored_norm or simple_sha == stored_norm
-
-
-def format_lavorazioni_con_emoji(lav_string: str) -> str:
+    if
