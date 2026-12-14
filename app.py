@@ -341,10 +341,12 @@ def parse_direct_coords(text: str) -> tuple[float, float] | None:
     if not isinstance(text, str):
         return None
     match = re.match(
-        r"^\s*(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)\s*$", text.strip()
+        r"^\s*(-?\d{1,2}(?:[.,]\d+)?)\s*[,;\s/]\s*(-?\d{1,3}(?:[.,]\d+)?)\s*$",
+        text.strip(),
     )
     if match:
-        lat, lon = float(match.group(1)), float(match.group(2))
+        lat = float(match.group(1).replace(",", "."))
+        lon = float(match.group(2).replace(",", "."))
         if -90 <= lat <= 90 and -180 <= lon <= 180:
             return lat, lon
     return None
@@ -355,7 +357,10 @@ def resolve_location(
 ) -> tuple[float, float, str]:
     if pd.notna(lat_col) and pd.notna(lon_col):
         try:
-            return float(lat_col), float(lon_col), "coordinate_sheet"
+            lat_f = float(str(lat_col).replace(",", ".").strip())
+            lon_f = float(str(lon_col).replace(",", ".").strip())
+            if -90 <= lat_f <= 90 and -180 <= lon_f <= 180:
+                return lat_f, lon_f, "coordinate_sheet"
         except (ValueError, TypeError):
             pass
 
@@ -556,7 +561,10 @@ col_u_ruolo = find_col(
     ["Ruolo", "ruolo", "Role"],
     df_utenti.columns[3] if len(df_utenti.columns) > 3 else col_u_nome,
 )
-col_u_sede = find_col(df_utenti, ["Sede", "sede", "Indirizzo"])
+col_u_sede = find_col(
+    df_utenti,
+    ["Sede", "sede", "Sede_Partenza", "sede_partenza", "Indirizzo", "indirizzo"],
+)
 col_u_lat = find_col(df_utenti, ["Latitudine_Sede", "Lat_Sede", "Latitudine"])
 col_u_lon = find_col(df_utenti, ["Longitudine_Sede", "Lon_Sede", "Longitudine"])
 
@@ -626,8 +634,8 @@ with st.sidebar:
     st.markdown(f"### 👤 {utente_nome}")
     st.markdown(f"- 🛡️ Squadra: **{squadra}**")
     st.markdown(f"- 🏷️ Ruolo: **{ruolo}**")
+    st.markdown(f"- 📍 Sede di partenza: **{sede_utente}**")
     if is_admin:
-        st.markdown(f"- 📍 Sede: **{sede_utente}**")
         st.divider()
 
         if st.button("🔄 Aggiorna dati da Google Sheet", use_container_width=True):
@@ -665,7 +673,9 @@ if is_admin:
     )
 else:
     zona_selezionata = get_zone_sheet_name(squadra, zone_sheets_all)
-    st.caption(f"📍 Zona assegnata: **{zona_selezionata}** · 👷 Squadra **{squadra}**")
+    st.caption(
+        f"📍 Zona assegnata: **{zona_selezionata}** · 👷 Squadra **{squadra}** · 🏠 Sede: **{sede_utente}**"
+    )
 
 df_aree = sheets[zona_selezionata].copy()
 col_a_id = find_col(df_aree, ["ID", "Id", "Codice"], df_aree.columns[0])
@@ -958,6 +968,7 @@ with tab_report:
                         f"(tab **`{REPORT_SHEET_NAME}`**).\n\n"
                         f"- **ID Report:** `{id_report}`\n"
                         f"- **Squadra:** `{squadra_riferimento}`\n"
+                        f"- **Sede di partenza:** `{sede_partenza}`\n"
                         f"- **Data intervento:** `{data_report.strftime('%d/%m/%Y')}`\n"
                         f"- **Aree salvate:** `{len(nuove_righe)}`\n"
                         f"- **Salvato il:** `{timestamp_now}`"
@@ -1131,6 +1142,7 @@ with tab_storico:
                     "Data_str",
                     "Squadra",
                     "Utente",
+                    "Sede_Partenza",
                     "Comune",
                     "Nome_Area",
                     "Lavorazioni_Formattate",
@@ -1151,6 +1163,9 @@ with tab_storico:
 if is_admin and tab_admin is not None:
     with tab_admin:
         st.subheader("🏢 Configurazione Sedi Utenti (`utenti`)")
+        st.caption(
+            "Inserisci nella colonna **Sede** l'indirizzo completo o le coordinate `lat, lon` (anche con virgola decimale, es. `46.0522, 11.4553`)."
+        )
         edited_utenti = st.data_editor(
             df_utenti,
             use_container_width=True,
